@@ -110,15 +110,16 @@ describe('shapeMask', () => {
 
 describe('imageToExtrudedMesh', () => {
   it('extrudes a square into a box', () => {
-    const mesh = imageToExtrudedMesh(square, { resolution: 4, depth: 0.2 });
-    // Front + back (one run each on two rows) and the walls.
+    // 8 x 8 grid (the minimum); the square fills cells 2..5 on 4 rows.
+    const mesh = imageToExtrudedMesh(square, { resolution: 8, depth: 0.2 });
     const [lo, hi] = zRange(mesh.positions);
     expect(lo).toBeCloseTo(-0.2, 5);
     expect(hi).toBeCloseTo(0.2, 5);
-    // 2 rows x (front + back) + 2 rows x 2 side walls + top + bottom walls, 2 triangles each.
-    expect(meshStats(mesh).triangles).toBe((4 + 4 + 2) * 2);
-    // Shared corners only: a 2x2-cell square has a 3x3 corner grid per layer at most.
-    expect(meshStats(mesh).vertices).toBeLessThanOrEqual(18);
+    // Per row: one front and one back quad (runs are merged) and two side
+    // walls. Plus one merged top and one bottom wall. Two triangles per quad.
+    expect(meshStats(mesh).triangles).toBe((4 * 2 + 4 * 2 + 2) * 2);
+    // Corners are shared: x in {2, 6}, y in 2..6, on two layers.
+    expect(meshStats(mesh).vertices).toBe(2 * 5 * 2);
   });
 
   it('keeps holes open', () => {
@@ -128,7 +129,7 @@ describe('imageToExtrudedMesh', () => {
       const inRing = cx >= 1 && cx <= 3 && cy >= 1 && cy <= 3 && !(cx === 2 && cy === 2);
       return inRing ? [0, 255] : [255, 255];
     });
-    const frame = renderMeshAscii(imageToExtrudedMesh(ring, { resolution: 5 }), {
+    const frame = renderMeshAscii(imageToExtrudedMesh(ring, { resolution: 10 }), {
       cols: 41, rows: 21, rotation: { x: 0, y: 0, z: 0 },
     });
     const lines = frame.text.split('\n');
