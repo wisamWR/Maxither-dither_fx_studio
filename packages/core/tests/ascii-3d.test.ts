@@ -100,8 +100,14 @@ describe('renderMeshAscii', () => {
     const square = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0];
     const ccw = createMesh(square, [0, 1, 2, 0, 2, 3]);
     const cw = createMesh(square, [0, 2, 1, 0, 3, 2]);
-    const opts = { cols: 20, rows: 10, rotation: NO_ROTATION, light: [0, 0, -1] as [number, number, number] };
-    expect(renderMeshAscii(cw, opts).text).toBe(renderMeshAscii(ccw, opts).text);
+    // Light from the upper left, so the face is lit at a non-trivial angle.
+    const opts = { cols: 20, rows: 10, rotation: { x: 0.3, y: 0.5, z: 0 }, light: [-0.5, 0.5, -1] as [number, number, number], ambient: 0 };
+    // Compare inside the square: samples exactly on an edge may round either way.
+    const centre = 5 * 20 + 10;
+    const a = renderMeshAscii(ccw, opts).intensity[centre];
+    const b = renderMeshAscii(cw, opts).intensity[centre];
+    expect(a).toBeGreaterThan(0.3);
+    expect(b).toBeCloseTo(a, 6);
   });
 
   it('skips geometry behind the camera instead of crashing', () => {
