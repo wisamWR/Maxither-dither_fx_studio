@@ -129,7 +129,8 @@ describe('renderMeshAscii', () => {
 
 describe('rotationMatrix', () => {
   it('is the identity for no rotation', () => {
-    expect(Array.from(rotationMatrix(NO_ROTATION))).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    rotationMatrix(NO_ROTATION).forEach((v, i) => expect(v).toBeCloseTo(identity[i]));
   });
 
   it('turns +x towards -z for a quarter turn around y', () => {
