@@ -94,6 +94,8 @@ export {
   createIcosahedron,
 } from './three/primitives.js';
 export { parseObj, parseStl, parseModelFile, ModelParseError } from './three/parsers.js';
+export type { ReliefOptions, ExtrudeOptions, ExtrudeSource } from './three/image-mesh.js';
+export { imageToReliefMesh, imageToExtrudedMesh, shapeMask } from './three/image-mesh.js';
 export type { Ascii3DConfig, Ascii3DFrame, Rotation3D } from './three/render.js';
 export { renderMeshAscii, rotationMatrix, DEFAULT_3D_CHARSET } from './three/render.js';
 

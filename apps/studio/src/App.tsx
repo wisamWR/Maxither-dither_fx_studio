@@ -224,6 +224,7 @@ export default function App() {
         {mode === '3d' ? (
           <Suspense fallback={<div className="text-neutral-500 text-sm">Loading 3D mode...</div>}>
             <Model3DMode
+              studioImage={state.sourceImage}
               fgColor={state.fgColor} bgColor={state.bgColor}
               onFgChange={(c) => setState((s) => ({ ...s, fgColor: c }))}
               onBgChange={(c) => setState((s) => ({ ...s, bgColor: c }))}

@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   PRIMITIVE_SHAPES, createPrimitive, normalizeMesh, meshStats,
   parseModelFile, renderMeshAscii, DEFAULT_3D_CHARSET,
+  imageToReliefMesh, imageToExtrudedMesh,
 } from '@ditherforge/core';
-import type { Mesh, PrimitiveShape, Ascii3DFrame } from '@ditherforge/core';
+import type { Mesh, PrimitiveShape, Ascii3DFrame, ExtrudeSource } from '@ditherforge/core';
 import { CanvasRecorder, downloadRecording } from '../../lib/recorder.ts';
 
 interface Props {
+  /** The image loaded in Studio mode, offered as a source for image-to-3D. */
+  studioImage?: ImageData | null;
   fgColor: string;
   bgColor: string;
   onFgChange: (c: string) => void;
@@ -28,7 +31,34 @@ const LINE_H = FONT_SIZE * 1.2;
 const CELL_ASPECT = LINE_H / CHAR_W;
 const LARGE_MODEL_TRIANGLES = 150_000;
 
-type ModelSource = { kind: 'shape'; shape: PrimitiveShape } | { kind: 'file'; name: string };
+type ModelSource =
+  | { kind: 'shape'; shape: PrimitiveShape }
+  | { kind: 'file'; name: string }
+  | { kind: 'image'; name: string };
+
+type ImageStyle = 'relief' | 'extrude';
+type MotionMode = 'spin' | 'swing';
+
+/** Images are scaled down to this before meshing; the mesh grid is far smaller anyway. */
+const MAX_IMAGE_SIDE = 1024;
+/** Half-angle of the swing motion, in radians (about 50 degrees). */
+const SWING_AMPLITUDE = 0.9;
+
+async function fileToImageData(file: File): Promise<ImageData> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+  return ctx.getImageData(0, 0, w, h);
+}
+
+const isModelFile = (name: string) => /\.(obj|stl)$/i.test(name);
 
 function Slider({ label, value, min, max, step, onChange, format }: {
   label: string; value: number; min: number; max: number; step?: number;
@@ -63,11 +93,21 @@ function drawFrame(canvas: HTMLCanvasElement, frame: Ascii3DFrame, fg: string, b
   for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 0, i * LINE_H);
 }
 
-export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }: Props) {
+export default function Model3DMode({ studioImage, fgColor, bgColor, onFgChange, onBgChange }: Props) {
   const [source, setSource] = useState<ModelSource>({ kind: 'shape', shape: 'torus' });
   const [fileMesh, setFileMesh] = useState<Mesh | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+
+  const [image, setImage] = useState<ImageData | null>(null);
+  const [imageStyle, setImageStyle] = useState<ImageStyle>('relief');
+  const [detail, setDetail] = useState(120);
+  const [imageDepth, setImageDepth] = useState(0.2);
+  const [smooth, setSmooth] = useState(1);
+  const [maskSource, setMaskSource] = useState<ExtrudeSource>('auto');
+  const [threshold, setThreshold] = useState(128);
+  const [imageInvert, setImageInvert] = useState(false);
+  const [motion, setMotion] = useState<MotionMode>('spin');
 
   const [cols, setCols] = useState(100);
   const [charset, setCharset] = useState(DEFAULT_3D_CHARSET);
@@ -87,16 +127,31 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const swing = useRef({ phase: 0, centre: 0 });
   const recorderRef = useRef<CanvasRecorder | null>(null);
   const rotation = useRef({ x: -0.4, y: 0, z: 0 });
   const drag = useRef<{ x: number; y: number } | null>(null);
   const lastFrame = useRef<Ascii3DFrame | null>(null);
   const dirty = useRef(true);
 
+  const imageMesh = useMemo<{ mesh: Mesh | null; error: string | null }>(() => {
+    if (source.kind !== 'image' || !image) return { mesh: null, error: null };
+    try {
+      const built = imageStyle === 'relief'
+        ? imageToReliefMesh(image, { resolution: detail, depth: imageDepth, smooth, invert: imageInvert })
+        : imageToExtrudedMesh(image, { resolution: detail, depth: imageDepth, source: maskSource, threshold, invert: imageInvert });
+      return { mesh: normalizeMesh(built), error: null };
+    } catch (err) {
+      return { mesh: null, error: err instanceof Error ? err.message : 'Could not turn the image into 3D' };
+    }
+  }, [source, image, imageStyle, detail, imageDepth, smooth, maskSource, threshold, imageInvert]);
+
   const mesh = useMemo<Mesh | null>(() => {
     if (source.kind === 'file') return fileMesh;
+    if (source.kind === 'image') return imageMesh.mesh;
     return normalizeMesh(createPrimitive(source.shape));
-  }, [source, fileMesh]);
+  }, [source, fileMesh, imageMesh]);
 
   const stats = mesh ? meshStats(mesh) : null;
 
@@ -109,11 +164,11 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
 
   // Everything the render loop reads, kept in a ref so the loop is not
   // restarted on every slider move.
-  const settings = useRef({ mesh, cols, charset, autoRotate, speedX, speedY, zoom, distance, light, ambient, invert, fgColor, bgColor });
+  const settings = useRef({ mesh, cols, charset, autoRotate, motion, speedX, speedY, zoom, distance, light, ambient, invert, fgColor, bgColor });
   useEffect(() => {
-    settings.current = { mesh, cols, charset, autoRotate, speedX, speedY, zoom, distance, light, ambient, invert, fgColor, bgColor };
+    settings.current = { mesh, cols, charset, autoRotate, motion, speedX, speedY, zoom, distance, light, ambient, invert, fgColor, bgColor };
     dirty.current = true;
-  }, [mesh, cols, charset, autoRotate, speedX, speedY, zoom, distance, light, ambient, invert, fgColor, bgColor]);
+  }, [mesh, cols, charset, autoRotate, motion, speedX, speedY, zoom, distance, light, ambient, invert, fgColor, bgColor]);
 
   useEffect(() => {
     let raf = 0;
@@ -128,8 +183,14 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
       const canvas = canvasRef.current;
 
       if (s.autoRotate && !drag.current) {
-        rotation.current.x += s.speedX * dt;
-        rotation.current.y += s.speedY * dt;
+        if (s.motion === 'swing') {
+          // Rock left and right around the centre, so a flat image keeps facing the viewer.
+          swing.current.phase += Math.abs(s.speedY) * dt;
+          rotation.current.y = swing.current.centre + SWING_AMPLITUDE * Math.sin(swing.current.phase);
+        } else {
+          rotation.current.x += s.speedX * dt;
+          rotation.current.y += s.speedY * dt;
+        }
         dirty.current = true;
       }
 
@@ -166,16 +227,31 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
   // Stop any recording when leaving 3D mode.
   useEffect(() => () => { recorderRef.current?.stop(); }, []);
 
+  const applyImage = useCallback((data: ImageData, name: string) => {
+    setImage(data);
+    setSource({ kind: 'image', name });
+    // Face the viewer and rock gently: the back of an image slab is flat.
+    rotation.current = { x: -0.15, y: 0, z: 0 };
+    swing.current = { phase: 0, centre: 0 };
+    setMotion('swing');
+    dirty.current = true;
+  }, []);
+
   const loadFile = useCallback(async (file: File) => {
     setLoadError(null);
     try {
+      if (!isModelFile(file.name) && file.type.startsWith('image/')) {
+        applyImage(await fileToImageData(file), file.name);
+        return;
+      }
       const parsed = parseModelFile(file.name, await file.arrayBuffer());
       setFileMesh(normalizeMesh(parsed));
       setSource({ kind: 'file', name: file.name });
+      setMotion('spin');
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Could not read the model file');
     }
-  }, []);
+  }, [applyImage]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -190,7 +266,13 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
     rotation.current.x -= dy * 0.01;
     dirty.current = true;
   };
-  const onPointerUp = () => { drag.current = null; };
+  const onPointerUp = () => {
+    if (drag.current) {
+      // Carry on swinging from where the drag left the model, without a jump.
+      swing.current.centre = rotation.current.y - SWING_AMPLITUDE * Math.sin(swing.current.phase);
+    }
+    drag.current = null;
+  };
   // Native listener: React's wheel handler is passive and cannot stop the page scrolling.
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -246,7 +328,7 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
           <div className="grid grid-cols-3 gap-1">
             {PRIMITIVE_SHAPES.map((s) => (
               <button key={s.id} className={btn(source.kind === 'shape' && source.shape === s.id)}
-                onClick={() => setSource({ kind: 'shape', shape: s.id })}>
+                onClick={() => { setSource({ kind: 'shape', shape: s.id }); setMotion('spin'); }}>
                 {s.label}
               </button>
             ))}
@@ -268,20 +350,89 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
         </section>
 
         <section className="space-y-3 border-t border-neutral-800/50 pt-4">
+          <h3 className="text-sm font-semibold text-neutral-300 uppercase tracking-wider">Image to 3D</h3>
+          <div className="grid grid-cols-2 gap-1">
+            <button className={btn(source.kind === 'image' && image !== studioImage)} onClick={() => imageInputRef.current?.click()}>
+              Upload image
+            </button>
+            <button className={btn(source.kind === 'image' && image === studioImage)} disabled={!studioImage}
+              title={studioImage ? 'Use the image open in Studio mode' : 'Open an image in Studio mode first'}
+              onClick={() => studioImage && applyImage(studioImage, 'Studio image')}>
+              Use studio image
+            </button>
+          </div>
+          <input ref={imageInputRef} type="file" accept="image/*" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) loadFile(f); e.target.value = ''; }} />
+          {source.kind === 'image' && (
+            <>
+              <p className="text-xs text-neutral-500 truncate">Image: {source.name}</p>
+              <div className="grid grid-cols-2 gap-1">
+                <button className={btn(imageStyle === 'relief')} onClick={() => setImageStyle('relief')}>Relief</button>
+                <button className={btn(imageStyle === 'extrude')} onClick={() => setImageStyle('extrude')}>Extrude</button>
+              </div>
+              <p className="text-xs text-neutral-500">
+                {imageStyle === 'relief'
+                  ? 'Bright areas rise. Best for logos, text, icons and height maps.'
+                  : 'The shape is cut out and given thickness. Best for logos and icons, especially PNGs with a transparent background.'}
+              </p>
+              <Slider label="Detail" value={detail} min={40} max={240} step={10} onChange={setDetail} />
+              <Slider label={imageStyle === 'relief' ? 'Height' : 'Thickness'} value={imageDepth} min={0.02} max={0.6} step={0.01}
+                onChange={setImageDepth} format={(v) => v.toFixed(2)} />
+              {imageStyle === 'relief' && (
+                <Slider label="Smooth" value={smooth} min={0} max={6} onChange={setSmooth} />
+              )}
+              {imageStyle === 'extrude' && (
+                <>
+                  <label className="block">
+                    <span className="text-xs text-neutral-400">Shape from</span>
+                    <select className="w-full bg-neutral-800 rounded px-2 py-1 text-sm text-neutral-200 mt-1"
+                      value={maskSource} onChange={(e) => setMaskSource(e.target.value as ExtrudeSource)}>
+                      <option value="auto">Auto</option>
+                      <option value="alpha">Transparency</option>
+                      <option value="brightness">Brightness</option>
+                    </select>
+                  </label>
+                  {maskSource !== 'alpha' && (
+                    <Slider label="Threshold" value={threshold} min={1} max={254} onChange={setThreshold} />
+                  )}
+                </>
+              )}
+              <label className="flex items-center gap-2 text-xs text-neutral-400">
+                <input type="checkbox" checked={imageInvert} onChange={(e) => setImageInvert(e.target.checked)}
+                  className="accent-green-400" />
+                {imageStyle === 'relief' ? 'Raise dark areas' : 'Swap shape and background'}
+              </label>
+              {imageMesh.error && <p className="text-xs text-red-400">{imageMesh.error}</p>}
+            </>
+          )}
+        </section>
+
+        <section className="space-y-3 border-t border-neutral-800/50 pt-4">
           <h3 className="text-sm font-semibold text-neutral-300 uppercase tracking-wider">Motion</h3>
           <label className="flex items-center gap-2 text-xs text-neutral-400">
             <input type="checkbox" checked={autoRotate} onChange={(e) => setAutoRotate(e.target.checked)}
               className="accent-green-400" />
             Auto-rotate
           </label>
-          <Slider label="Spin (Y)" value={speedY} min={-3} max={3} step={0.1} onChange={setSpeedY} format={(v) => v.toFixed(1)} />
-          <Slider label="Tumble (X)" value={speedX} min={-3} max={3} step={0.1} onChange={setSpeedX} format={(v) => v.toFixed(1)} />
+          <div className="grid grid-cols-2 gap-1">
+            <button className={btn(motion === 'spin')} onClick={() => setMotion('spin')}>Spin</button>
+            <button className={btn(motion === 'swing')} onClick={() => setMotion('swing')}>Swing</button>
+          </div>
+          <Slider label={motion === 'spin' ? 'Spin (Y)' : 'Swing speed'} value={speedY} min={-3} max={3} step={0.1}
+            onChange={setSpeedY} format={(v) => v.toFixed(1)} />
+          {motion === 'spin' && (
+            <Slider label="Tumble (X)" value={speedX} min={-3} max={3} step={0.1} onChange={setSpeedX} format={(v) => v.toFixed(1)} />
+          )}
           <div className="flex gap-1">
-            <button className={btn(false)} onClick={() => { rotation.current = { x: -0.4, y: 0, z: 0 }; dirty.current = true; }}>
+            <button className={btn(false)} onClick={() => {
+              rotation.current = source.kind === 'image' ? { x: -0.15, y: 0, z: 0 } : { x: -0.4, y: 0, z: 0 };
+              swing.current = { phase: 0, centre: 0 };
+              dirty.current = true;
+            }}>
               Reset view
             </button>
           </div>
-          <p className="text-xs text-neutral-500">Drag the preview to rotate, scroll to zoom.</p>
+          <p className="text-xs text-neutral-500">Drag the preview to rotate, scroll to zoom. Drop a model or an image on it to load it.</p>
         </section>
 
         <section className="space-y-3 border-t border-neutral-800/50 pt-4">
@@ -356,7 +507,7 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
-          aria-label="3D ASCII preview. Drag to rotate, scroll to zoom, drop a .obj or .stl file to load it."
+          aria-label="3D ASCII preview. Drag to rotate, scroll to zoom, drop a .obj, .stl or image file to load it."
         />
       </section>
     </div>
