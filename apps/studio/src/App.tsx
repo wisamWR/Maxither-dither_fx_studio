@@ -21,6 +21,7 @@ import EmbedPanel from './components/EmbedPanel.tsx';
 import CodeExportPanel from './components/CodeExportPanel.tsx';
 
 const HardwareMode = lazy(() => import('./components/hardware/HardwareMode.tsx'));
+const Model3DMode = lazy(() => import('./components/three/Model3DMode.tsx'));
 
 type SidebarTab = 'effect' | 'adjust' | 'export';
 
@@ -48,7 +49,7 @@ export default function App() {
   const [lastResult, setLastResult] = useState<EffectResult | null>(null);
   const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
   const [compareMode, setCompareMode] = useState(false);
-  const [mode, setMode] = useState<'studio' | 'hardware'>('studio');
+  const [mode, setMode] = useState<'studio' | 'hardware' | '3d'>('studio');
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('effect');
   const [exampleLoading, setExampleLoading] = useState(true);
   const history = useHistory();
@@ -206,19 +207,29 @@ export default function App() {
                 title="Redo (Ctrl+Y)">Redo</button>
             </div>
           )}
-          {state.sourceImage && (
+          {(state.sourceImage || mode === '3d') && (
             <div className="flex gap-1 ml-2">
               <button className={`px-3 py-1 text-xs rounded ${mode === 'studio' ? 'bg-green-500/20 text-green-400' : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'}`}
                 onClick={() => setMode('studio')}>Studio</button>
               <button className={`px-3 py-1 text-xs rounded ${mode === 'hardware' ? 'bg-green-500/20 text-green-400' : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'}`}
                 onClick={() => setMode('hardware')}>Hardware</button>
+              <button className={`px-3 py-1 text-xs rounded ${mode === '3d' ? 'bg-green-500/20 text-green-400' : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'}`}
+                onClick={() => setMode('3d')}>3D</button>
             </div>
           )}
         </div>
       </header>
 
       <main className="max-w-7xl mx-auto p-4">
-        {!state.sourceImage ? (
+        {mode === '3d' ? (
+          <Suspense fallback={<div className="text-neutral-500 text-sm">Loading 3D mode...</div>}>
+            <Model3DMode
+              fgColor={state.fgColor} bgColor={state.bgColor}
+              onFgChange={(c) => setState((s) => ({ ...s, fgColor: c }))}
+              onBgChange={(c) => setState((s) => ({ ...s, bgColor: c }))}
+            />
+          </Suspense>
+        ) : !state.sourceImage ? (
           /* Landing: loading example or upload fallback */
           <div className="flex flex-col items-center justify-center gap-6 py-16">
             <img src="/logo.jpg" alt="Maxither" className="w-20 h-20 rounded-xl object-cover shadow-lg shadow-green-500/10" />
@@ -231,6 +242,11 @@ export default function App() {
             <div className="w-full max-w-lg space-y-4">
               <ImageLoader onImageLoad={handleImageLoad} />
               <WebcamCapture onCapture={handleImageLoad} />
+              <button
+                className="w-full text-sm px-3 py-2 rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                onClick={() => setMode('3d')}>
+                Or render a 3D model as ASCII
+              </button>
             </div>
           </div>
         ) : mode === 'hardware' ? (

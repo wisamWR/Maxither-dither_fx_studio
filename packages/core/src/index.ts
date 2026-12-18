@@ -79,6 +79,24 @@ export { edgeAsciiEffect } from './effects/edge-ascii.js';
 export { colorAsciiEffect } from './effects/color-ascii.js';
 export { glitchEffect } from './effects/glitch.js';
 
+// 3D ASCII
+export type { Mesh, MeshStats } from './three/mesh.js';
+export { createMesh, normalizeMesh, meshStats } from './three/mesh.js';
+export type { PrimitiveShape } from './three/primitives.js';
+export {
+  PRIMITIVE_SHAPES,
+  createPrimitive,
+  createCube,
+  createSphere,
+  createTorus,
+  createTorusKnot,
+  createPyramid,
+  createIcosahedron,
+} from './three/primitives.js';
+export { parseObj, parseStl, parseModelFile, ModelParseError } from './three/parsers.js';
+export type { Ascii3DConfig, Ascii3DFrame, Rotation3D } from './three/render.js';
+export { renderMeshAscii, rotationMatrix, DEFAULT_3D_CHARSET } from './three/render.js';
+
 // Export
 export { textToAnsi, colorTextToAnsi } from './export/ansi.js';
 
