@@ -259,7 +259,7 @@ export default function Model3DMode({ fgColor, bgColor, onFgChange, onBgChange }
           {loadError && <p className="text-xs text-red-400">{loadError}</p>}
           {stats && (
             <p className="text-xs text-neutral-500">
-              {stats.triangles.toLocaleString()} triangles &middot; {fps} fps
+              {stats.triangles.toLocaleString()} triangles{autoRotate ? ` · ${fps} fps` : ''}
             </p>
           )}
           {stats && stats.triangles > LARGE_MODEL_TRIANGLES && (

@@ -64,9 +64,10 @@ export function renderMeshAscii(mesh: Mesh, config: Ascii3DConfig): Ascii3DFrame
   const shade = new Float32Array(W * H);
 
   // Pixels are cellAspect times taller than wide. Fit a unit sphere into the
-  // smaller of the frame's width and its height in width units.
+  // smaller of the frame's width and its height in width units, with a margin
+  // because perspective makes the near side look bigger.
   const halfExtent = Math.min(W, H * cellAspect) / 2;
-  const scale = halfExtent * 0.92 * zoom;
+  const scale = halfExtent * 0.85 * zoom;
   const cx = W / 2, cy = H / 2;
 
   const m = rotationMatrix(config.rotation);
